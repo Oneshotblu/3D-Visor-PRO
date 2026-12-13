@@ -128,6 +128,14 @@ public/occt/ lettore STEP/IGES
 scripts/     compilazione e prove
 ```
 
+## Sostieni il progetto
+
+3D Visor PRO è gratuito. Se ti fa risparmiare tempo, puoi sostenerne lo sviluppo:
+
+| PayPal | Satispay |
+|---|---|
+| <img src="assets/paypal-qr.png" width="180" alt="PayPal"> | <img src="assets/satispay-qr.png" width="180" alt="Satispay"> |
+
 ## Licenza
 
 Il codice del programma è distribuito con licenza MIT (vedi [LICENSE](LICENSE)). I componenti di terze parti mantengono le proprie licenze:
