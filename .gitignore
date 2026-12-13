@@ -1,0 +1,19 @@
+# dipendenze e file generati dalla compilazione
+node_modules/
+dist/
+*.tsbuildinfo
+src-tauri/target/
+src-tauri/thumbs/target/
+
+# programmi compilati (si pubblicano nelle Releases, non nel codice)
+release/*.exe
+
+# stato locale della numerazione delle versioni e file di lavoro
+scripts/.last-build.json
+scripts/_out/
+TASK*.md
+.prove/
+
+# file personali e segreti
+.env
+*.local.json

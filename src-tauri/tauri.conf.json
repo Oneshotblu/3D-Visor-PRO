@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "3D Visor PRO",
+  "mainBinaryName": "3D Visor PRO",
+  "version": "1.3.24",
+  "identifier": "it.visore3d.app",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "3D Visor PRO 1.3.24",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 820,
+        "minHeight": 520,
+        "center": true,
+        "visible": false,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "3D Visor PRO",
+    "copyright": "3D Visor PRO",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Visualizzatore di parti e assiemi 3D",
+    "longDescription": "Visualizzatore di parti e assiemi 3D: STEP, IGES, SolidWorks, STL, 3MF, OBJ, PLY, glTF ed EPUB con modelli 3D.",
+    "icon": ["icons-pro/32x32.png", "icons-pro/128x128.png", "icons-pro/128x128@2x.png", "icons-pro/icon.ico"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "both",
+        "languages": ["Italian", "English"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons-pro/icon.ico",
+        "installerHooks": "./installer-hooks.nsh",
+        "startMenuFolder": "3D Visor PRO"
+      }
+    }
+  }
+}

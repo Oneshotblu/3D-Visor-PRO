@@ -1,0 +1,37 @@
+[package]
+name = "visore3d"
+version = "1.3.24"
+description = "3D Visor PRO - visualizzatore di parti e assiemi 3D"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+# downloads updates from GitHub releases
+ureq = "2.12"
+# eDrawings (.easm/.eprt/.edrw) reader, Apache-2.0
+edrawings-core = { git = "https://github.com/monozukuri-ai/edrawings-kit", rev = "168f342d6d7e7998625722a8c93beceb188da503" }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Threading",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Performance",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

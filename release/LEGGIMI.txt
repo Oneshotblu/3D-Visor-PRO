@@ -1,0 +1,67 @@
+3D VISOR PRO 1.3.24 - file per Windows
+=====================================
+
+3D Visor PRO 1.3.24 Setup.exe
+  Programma di installazione. Al primo passo chiede se installare
+  "solo per me" (nessun permesso di amministratore) oppure
+  "per tutti gli utenti" del PC (serve l'amministratore).
+  Crea il collegamento nel menu Start e la voce in "App installate"
+  per disinstallarlo. Alla disinstallazione rimuove anche le
+  associazioni dei file create dal visore.
+
+3D Visor PRO 1.3.24.exe
+  Versione portatile: un solo file, nessuna installazione.
+  Si può copiare su una chiavetta e avviare con un doppio clic.
+  (Usa il motore WebView2 già presente in Windows 10 e 11.)
+
+Aprire sempre i file con il visore
+  Dal programma: Impostazioni > Tipi di file. Ogni estensione
+  (.step, .stp, .iges, .igs, .brep, .sldprt, .sldasm, .slddrw,
+  .easm, .eprt, .edrw,
+  .stl, .3mf, .obj, .ply, .glb, .gltf, .blend, .epub) si attiva o si
+  disattiva da sola, "solo per me" o "per tutti gli utenti".
+  I tipi di file che Windows apre già con un altro programma
+  partono non spuntati. Dopo «Applica» la finestra si chiude.
+
+File Blender (.blend)
+  Si aprono in 3D se Blender è installato sul PC (il visore lo usa
+  per convertire il file); altrimenti si vede l'anteprima salvata.
+  Se in passato hai scelto un altro programma con "Apri con",
+  Windows può chiedere una conferma: il visore apre la pagina
+  giusta delle impostazioni di Windows.
+
+Avvio con opzioni
+  Visore3D.exe "percorso\file.step"   apre il file
+  "3D Visor PRO.exe" --settings           apre subito le impostazioni
+
+Misura
+  Pulsante «Misura»: fai clic su vertici, spigoli o facce (modalità
+  Auto, oppure scegli Vertice / Spigolo / Faccia / Punto). Con due
+  elementi vedi la distanza; se due facce o spigoli non sono paralleli
+  vedi anche l'angolo di inclinazione.
+
+Spostare le parti di un assieme
+  Pulsante «Sposta»: il programma chiede prima il consenso. Le parti si
+  spostano e ruotano solo nella vista, il file non viene modificato.
+  «Ripristina tutte» le rimette al loro posto.
+
+File eDrawings (.easm, .eprt, .edrw)
+  Letti con la libreria open source edrawings-kit (licenza Apache 2.0,
+  vedi la cartella "licenze"). Funzionano nel programma per Windows,
+  non nell'anteprima web.
+
+Aggiornamenti
+  All'avvio il programma controlla le release pubblicate su
+  https://github.com/Oneshotblu/3D-Visor-PRO . Se ce n'e' una piu'
+  recente compare in alto a destra il pulsante rosso «Aggiorna a ...»:
+  scarica il file nella cartella Download e avvia l'installazione.
+  Il pulsante resta nascosto quando non ci sono aggiornamenti.
+  Per pubblicare una nuova versione: crea una release su GitHub con il
+  numero di versione nel tag o nel titolo (es. v1.3.0) oppure nel nome
+  dei file, e allega "3D Visor PRO x.y.z Setup.exe" e, se vuoi, anche
+  la versione portatile "3D Visor PRO x.y.z.exe".
+
+Pulizia dei file 3MF
+  Converti > 3MF, partendo da un file 3MF: puoi togliere i dati
+  personali (autore, date, programma...), le impostazioni dello slicer
+  e le miniature, lasciando identica la geometria.
