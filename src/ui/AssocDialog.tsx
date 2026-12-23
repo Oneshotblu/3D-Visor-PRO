@@ -4,6 +4,7 @@ import { assocApply, assocStatus, isDesktop, openDefaultAppsSettings, shotDir, s
 import { SHORTCUT_GROUPS } from '../shortcuts';
 import type { UpdateState } from '../update';
 import { APP_VERSION } from '../version';
+import { AndroidDialog } from './AndroidDialog';
 import { IconClose, IconGear, IconLink } from './Icons';
 
 interface Props {
@@ -31,8 +32,8 @@ const BG_PRESETS: { name: string; color: string }[] = [
   { name: 'Verde scuro', color: '#16302a' },
 ];
 
-const GROUPS = ['CAD', 'SolidWorks', 'Mesh', 'Documento'] as const;
-const GROUP_LABEL: Record<string, string> = { CAD: 'CAD neutri', SolidWorks: 'SolidWorks ed eDrawings', Mesh: 'Mesh e stampa 3D', Documento: 'Documenti' };
+const GROUPS = ['CAD', 'SolidWorks', 'SolidCraft', 'Mesh', 'Documento'] as const;
+const GROUP_LABEL: Record<string, string> = { CAD: 'CAD neutri', SolidWorks: 'SolidWorks ed eDrawings', SolidCraft: 'SolidCraft', Mesh: 'Mesh e stampa 3D', Documento: 'Documenti' };
 
 export function AssocDialog({ info, firstRun, onClose, onApplied, light, onLight, bg, onBg, update, onCheckUpdate, onOpenUpdate, graphics }: Props) {
   const exts = useMemo(() => FORMATS.map((f) => f.ext), []);
@@ -45,6 +46,7 @@ export function AssocDialog({ info, firstRun, onClose, onApplied, light, onLight
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [confirm, setConfirm] = useState<string[]>([]);
+  const [showAndroid, setShowAndroid] = useState(false);
   const [dir, setDir] = useState(shotDir());
   const chooseDir = async () => {
     const d = await pickFolder('Cartella in cui salvare le immagini');
@@ -161,6 +163,15 @@ export function AssocDialog({ info, firstRun, onClose, onApplied, light, onLight
           )}
         </div>
       </div>
+      <h3>App Android</h3>
+      <div className="settings-row">
+        <p>Versione semplificata per telefono, solo visualizzatore.</p>
+        <div className="row">
+          <button className="btn small" onClick={() => setShowAndroid(true)}>
+            Scarica l’app Android…
+          </button>
+        </div>
+      </div>
       <h3>Aspetto</h3>
       <div className="row settings-row">
         <button className={`chip${!light ? ' on' : ''}`} onClick={() => onLight(false)}>
@@ -252,6 +263,7 @@ export function AssocDialog({ info, firstRun, onClose, onApplied, light, onLight
   );
 
   return (
+    <>
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-label="Associazioni file">
         <div className="modal-head">
@@ -392,5 +404,7 @@ export function AssocDialog({ info, firstRun, onClose, onApplied, light, onLight
         </div>
       </div>
     </div>
+    {showAndroid && <AndroidDialog onClose={() => setShowAndroid(false)} />}
+    </>
   );
 }

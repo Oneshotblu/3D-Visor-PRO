@@ -18,17 +18,21 @@ interface Props {
   /** save a 3D Visor PRO project (model + measures + drawing); returns the path, '' in the browser, null if cancelled */
   onSaveProject?: () => Promise<string | null>;
   hasDrawing?: boolean;
+  /** open the Sezione DXF dialog (this one closes) */
+  onSectionDxf?: () => void;
 }
 
 const nf = new Intl.NumberFormat('it-IT');
 
-export function ExportDialog({ viewer, title, selected, exactStep, source3mf, sourceFormat, onClose, onDone, onSaveProject, hasDrawing }: Props) {
-  const [format, setFormat] = useState<'step' | 'stl' | '3mf' | 'project'>(source3mf ? '3mf' : 'step');
-  const [fromOriginal, setFromOriginal] = useState(true);
+export function ExportDialog({ viewer, title, selected, exactStep, source3mf, sourceFormat, onClose, onDone, onSaveProject, hasDrawing, onSectionDxf }: Props) {
+  const [format, setFormat] = useState<'step' | 'stl' | '3mf' | 'project' | 'sectiondxf'>(source3mf ? '3mf' : 'step');
+  // reoriented model: the files and the exact STEP of the original keep the old position, so they start unticked
+  const oriented = viewer.isOriented();
+  const [fromOriginal, setFromOriginal] = useState(!oriented);
   const [clean, setClean] = useState<CleanOptions>({ metadata: true, slicer: true, thumbnails: true });
   const [what, setWhat] = useState<'all' | 'sel'>('all');
   const [onlyVisible, setOnlyVisible] = useState(true);
-  const [exact, setExact] = useState(!!exactStep);
+  const [exact, setExact] = useState(!!exactStep && !oriented);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const canExact = format === 'step' && what === 'all' && !!exactStep;
@@ -43,6 +47,11 @@ export function ExportDialog({ viewer, title, selected, exactStep, source3mf, so
   const name = safe(what === 'sel' && selected ? selected.name || title : title);
 
   const run = async () => {
+    if (format === 'sectiondxf') {
+      onSectionDxf?.();
+      onClose();
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
@@ -99,13 +108,22 @@ export function ExportDialog({ viewer, title, selected, exactStep, source3mf, so
             <button className={`chip${format === '3mf' ? ' on' : ''}`} onClick={() => setFormat('3mf')}>
               3MF (.3mf)
             </button>
+            {onSectionDxf && (
+              <button className={`chip${format === 'sectiondxf' ? ' on' : ''}`} onClick={() => setFormat('sectiondxf')} title="Una sezione del modello come disegno DXF, con linee, archi e cerchi">
+                Sezione DXF (.dxf)
+              </button>
+            )}
             {onSaveProject && (
               <button className={`chip${format === 'project' ? ' on' : ''}`} onClick={() => setFormat('project')} title="Il file di lavoro di 3D Visor PRO">
                 Progetto 3D Visor PRO (.3dvp)
               </button>
             )}
           </div>
-          {format === 'project' ? (
+          {format === 'sectiondxf' ? (
+            <div className="hint">
+              Taglia il modello con un piano (XY, XZ, YZ o quello di una faccia) e salva il contorno come DXF: linee, archi e cerchi veri, fori su un layer a parte, anche più sezioni in un file ZIP.
+            </div>
+          ) : format === 'project' ? (
             <div className="hint">
               Salva in un unico file il modello originale con le quote prese nel visualizzatore, materiali, colori, parti nascoste o spostate
               {hasDrawing ? ' e la messa in tavola (viste, quote, note, scala e formato)' : ' (la messa in tavola, se la elabori, viene salvata anche lei)'}. Si riapre con 3D Visor PRO
@@ -164,6 +182,12 @@ export function ExportDialog({ viewer, title, selected, exactStep, source3mf, so
               )}
             </div>
           )}
+          {oriented && (
+            <div className={`hint${useExact || useClean ? ' warn-text' : ''}`}>
+              Il modello è stato riorientato: si esporta nella nuova posizione.
+              {useExact || useClean ? ' Il file originale (STEP esatto o 3MF da pulire) resta nella posizione di partenza: togli la spunta per esportare l’orientamento nuovo.' : ''}
+            </div>
+          )}
           <div className="hint">
             {useClean
               ? 'Le parti spostate nella vista non vengono applicate: il file pulito mantiene la disposizione originale.'
@@ -184,8 +208,8 @@ export function ExportDialog({ viewer, title, selected, exactStep, source3mf, so
           <button className="btn ghost" onClick={onClose}>
             Annulla
           </button>
-          <button className="btn primary" onClick={run} disabled={busy || (format !== 'project' && !useExact && !useClean && tris === 0)}>
-            {busy ? 'Salvo…' : 'Esporta e salva…'}
+          <button className="btn primary" onClick={run} disabled={busy || (format !== 'project' && format !== 'sectiondxf' && !useExact && !useClean && tris === 0)}>
+            {busy ? 'Salvo…' : format === 'sectiondxf' ? 'Apri Sezione DXF…' : 'Esporta e salva…'}
           </button>
         </div>
       </div>

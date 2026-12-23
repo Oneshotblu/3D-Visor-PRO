@@ -31,6 +31,7 @@ pub fn describe(ext: &str) -> &'static str {
         "glb" => "Modello glTF binario",
         "gltf" => "Modello glTF",
         "epub" => "Libro EPUB",
+        "sc" => "Progetto SolidCraft",
         "3dvp" => "Progetto 3D Visor PRO",
         _ => "Modello 3D",
     }

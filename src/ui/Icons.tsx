@@ -89,6 +89,8 @@ export const IconPerspective = P('M3 6l6 2v8l-6 2zM9 8l12-3v14L9 16');
 export const IconHome = P('M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10');
 export const IconFolder = P('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z');
 export const IconMove = P('M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3');
+/** a face brought down onto a plane */
+export const IconOrient = P('M12 3v9M8.5 8.5 12 12l3.5-3.5M3 20l4-5h10l4 5z');
 export const IconAxis = P(
   <>
     <circle cx="12" cy="12" r="6" />

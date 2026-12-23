@@ -8,6 +8,8 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { topology, isFeatureEdge, isCorner, onFeature, regionOf, edgeChain, toWorld, sameEntity, measurePair, describeOne, arcPoint, holeAxes, type AxisFeature, type CentreFeature, type ResultLine, type Entity, type WorldEntity, type MeasureOutcome, type EntityKind } from './measure';
 export type { EntityKind };
+import { orientFace, ORIENT_MSG, PLANES, type Plane } from './orient';
+export type { Plane };
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 
 // fast picking on heavy models: a search tree per body (built in "indirect" mode, so the triangles keep
@@ -31,6 +33,8 @@ export interface ModelStats {
 }
 
 export type MeasurePick = 'auto' | 'vertex' | 'edge' | 'face' | 'point';
+/** a flat face picked in the 3D (file frame, mm), or a message when the click was not on one */
+export type FacePickCb = (f: { point: [number, number, number]; normal: [number, number, number] } | string) => void;
 
 export interface MeasureItem {
   id: number;
@@ -55,6 +59,16 @@ export interface MeasureInfo {
 }
 
 export type MoveMode = 'translate' | 'rotate';
+
+/** state of the "Orienta" tool, sent to the interface after every change */
+export interface OrientInfo {
+  used: Plane[]; // planes that already have a face, in order
+  next: Plane | null; // the plane to suggest for the next face
+  message: string | null; // why the last click did nothing
+  ok: boolean;
+  oriented: boolean; // the model no longer stands as it was loaded
+  rev: number; // grows every time the model is moved as a whole (sizes and the like must be read again)
+}
 
 /** continuous dimensions: values from the zero (progressive) and from the previous point */
 export interface OrdinateInfo {
@@ -88,6 +102,7 @@ export interface ProjectEntity {
 export interface ProjectViewState {
   nodes: { path: number[]; visible: boolean; material?: AssignedMaterial; color?: string; pos?: number[]; quat?: [number, number, number, number] }[];
   measures: { picks: ProjectEntity[]; hl: boolean; origMain: string | null; offset?: { x: number; y: number } }[];
+  orient?: { pos: number[]; quat: [number, number, number, number]; used: Plane[] };
 }
 
 interface Snapshot {
@@ -97,6 +112,7 @@ interface Snapshot {
   done: DoneMeasure[];
   vis: Map<THREE.Object3D, boolean>;
   xf: Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
+  orient: { p: THREE.Vector3; q: THREE.Quaternion; used: Plane[] };
 }
 
 const VIEW_DIRS: Record<ViewName, [number, number, number]> = {
@@ -118,6 +134,12 @@ export class Viewer {
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
   controls: OrbitControls;
   private container = new THREE.Group(); // handles up-axis
+  // the "Orienta" placement of the whole model, between the container and the model (identity as loaded)
+  private orient = new THREE.Group();
+  private orienting = false;
+  private orientOpts: { plane: Plane; flip: boolean } = { plane: 'XY', flip: false };
+  private orientUsed: Plane[] = [];
+  private orientRev = 0;
   private model: THREE.Object3D | null = null;
   private grid: THREE.Group = new THREE.Group();
   private keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -212,6 +234,7 @@ export class Viewer {
   onMeasure: (m: MeasureInfo | null) => void = () => {};
   onMoved: () => void = () => {};
   onMoveTarget: (o: THREE.Object3D | null) => void = () => {};
+  onOrient: (i: OrientInfo) => void = () => {};
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -255,6 +278,7 @@ export class Viewer {
     this.shadowCatcher.renderOrder = -1;
     this.scene.add(this.shadowCatcher);
     this.scene.add(this.container);
+    this.container.add(this.orient);
     // floor grid, measures, hole axes and the move handles are drawn in a second pass,
     // so the section plane never cuts them
     this.overlay.add(this.grid);
@@ -300,16 +324,16 @@ export class Viewer {
       if (moved < 4) this.handleClick(e);
     });
     el.addEventListener('pointermove', (e) => {
-      if (!this.measuring) return;
+      if (!this.measuring && !this.faceMode) return;
       this.lastPointer = e;
       if (this.hoverQueued) return;
       this.hoverQueued = true;
       requestAnimationFrame(() => {
         this.hoverQueued = false;
         const ev = this.lastPointer;
-        if (!ev || !this.measuring) return;
+        if (!ev || (!this.measuring && !this.faceMode)) return;
         if (ev.buttons !== 0) return this.setHover(null);
-        this.setHover(this.pickEntity(ev));
+        this.setHover(this.pickEntity(ev, this.faceMode ? 'face' : undefined));
       });
     });
     el.addEventListener('pointerleave', () => this.setHover(null));
@@ -584,7 +608,7 @@ export class Viewer {
 
   clear() {
     if (this.model) {
-      this.container.remove(this.model);
+      this.orient.remove(this.model);
       this.model.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
@@ -593,6 +617,9 @@ export class Viewer {
       });
     }
     this.tc.detach();
+    this.orient.position.set(0, 0, 0);
+    this.orient.quaternion.identity();
+    this.orientUsed = [];
     clearGroup(this.axesGroup);
     this.axisItems = [];
     this.shadowCatcher.visible = false;
@@ -614,7 +641,7 @@ export class Viewer {
     this.clear();
     this.upAxis = upAxis;
     this.container.rotation.set(upAxis === 'z' ? -Math.PI / 2 : 0, 0, 0);
-    this.container.add(root);
+    this.orient.add(root);
     this.model = root;
     this.container.updateMatrixWorld(true);
     this.refreshGizmoAxes();
@@ -679,6 +706,13 @@ export class Viewer {
     this.dirty = true;
   }
 
+  // distanza per inquadrare una sfera: in verticale (telefono) è il campo visivo orizzontale, più stretto, a decidere
+  private fitDist(radius: number) {
+    const half = THREE.MathUtils.degToRad(this.persp.fov / 2);
+    const halfH = Math.atan(Math.tan(half) * this.persp.aspect);
+    return (radius / Math.sin(Math.min(half, halfH))) * 1.08;
+  }
+
   fit(animate = true, obj?: THREE.Object3D | null) {
     const box = this.worldBox(obj);
     if (box.isEmpty()) return;
@@ -687,7 +721,7 @@ export class Viewer {
       this.radius = Math.max(sphere.radius, 1e-3);
       this.center.copy(sphere.center);
     }
-    const dist = sphere.radius / Math.sin(THREE.MathUtils.degToRad(this.persp.fov / 2)) * 1.08;
+    const dist = this.fitDist(sphere.radius);
     const dir = this.camera.position.clone().sub(this.controls.target);
     if (dir.lengthSq() < 1e-9 || !animate) dir.set(...VIEW_DIRS.iso);
     dir.normalize();
@@ -714,7 +748,7 @@ export class Viewer {
     const box = this.worldBox();
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const dist = sphere.radius / Math.sin(THREE.MathUtils.degToRad(this.persp.fov / 2)) * 1.08;
+    const dist = this.fitDist(sphere.radius);
     const dir = new THREE.Vector3(...VIEW_DIRS[v]).normalize();
     const up = v === 'top' ? new THREE.Vector3(0, 0, -1) : v === 'bottom' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
     if (this.camera === this.ortho) this.ortho.zoom = 1, this.ortho.updateProjectionMatrix();
@@ -830,6 +864,14 @@ export class Viewer {
   }
 
   private handleClick(e: MouseEvent) {
+    if (this.facePicker) {
+      this.handleFacePick(e);
+      return;
+    }
+    if (this.orienting) {
+      this.handleOrientClick(e);
+      return;
+    }
     if (this.measuring) {
       this.handleMeasureClick(e);
       return;
@@ -1176,9 +1218,8 @@ export class Viewer {
   }
 
   /** axes and centres near the mouse (screen distance) */
-  private pickAxis(e: MouseEvent): Entity | null {
+  private pickAxis(e: MouseEvent, mode = this.measureMode): Entity | null {
     if (!this.showAxes || !this.axisItems.length) return null;
-    const mode = this.measureMode;
     if (mode === 'face' || mode === 'point') return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
@@ -1208,23 +1249,22 @@ export class Viewer {
     return bestC ?? bestA;
   }
 
-  private pickEntity(e: MouseEvent): Entity | null {
-    const ax = this.pickAxis(e);
+  private pickEntity(e: MouseEvent, mode = this.measureMode): Entity | null {
+    const ax = this.pickAxis(e, mode);
     if (ax) return ax;
     const hit = this.pick(e);
     if (!hit) return null;
     const mesh = hit.object as THREE.Mesh;
     if (!mesh.isMesh || hit.faceIndex === undefined || hit.faceIndex === null) return null;
     const asPoint = (): Entity => ({ kind: 'point', mesh, local: mesh.worldToLocal(hit.point.clone()) });
-    if (this.measureMode === 'point') return asPoint();
+    if (mode === 'point') return asPoint();
     const topo = topology(mesh.geometry);
-    if (!topo) return this.measureMode === 'auto' ? asPoint() : null;
+    if (!topo) return mode === 'auto' ? asPoint() : null;
     const t = hit.faceIndex;
     const px = this.pixelSize(hit.point);
     const m = mesh.matrixWorld;
     const P = (id: number) => new THREE.Vector3().fromArray(topo.pos, id * 3).applyMatrix4(m);
     const vs = [topo.tri[t * 3], topo.tri[t * 3 + 1], topo.tri[t * 3 + 2]];
-    const mode = this.measureMode;
     if (mode === 'auto' || mode === 'vertex') {
       let best = -1;
       let bd = Infinity;
@@ -1837,6 +1877,165 @@ export class Viewer {
     this.dirty = true;
   }
 
+  // ---------- Orienta: flat faces onto the planes XY, XZ, YZ of the file ----------
+  setOrienting(on: boolean) {
+    if (on === this.orienting) return;
+    this.orienting = on;
+    this.setHover(null);
+    // closing must not wipe the cursor of the tool that took over (Misura, Sposta)
+    this.renderer.domElement.style.cursor = on || this.measuring ? 'crosshair' : this.moving ? 'pointer' : '';
+    if (on) this.onOrient(this.orientInfo());
+  }
+
+  /** the plane for the next face and the side of the solid (flip: the solid lies on the negative side) */
+  setOrientOptions(plane: Plane, flip: boolean) {
+    this.orientOpts = { plane, flip };
+  }
+
+  /** the model no longer stands as it was loaded */
+  isOriented() {
+    return this.orient.position.lengthSq() > 0 || !this.orient.quaternion.equals(new THREE.Quaternion());
+  }
+
+  private orientInfo(message: string | null = null, after?: Plane): OrientInfo {
+    // suggest the first unused plane after the one just used
+    const from = after ? PLANES.indexOf(after) : -1;
+    const next = [1, 2, 3].map((j) => PLANES[(from + j) % 3]).find((p) => !this.orientUsed.includes(p)) ?? null;
+    return { used: this.orientUsed.slice(), next, message, ok: message === null, oriented: this.isOriented(), rev: this.orientRev };
+  }
+
+  private handleOrientClick(e: MouseEvent) {
+    const ent = this.pickEntity(e, 'face');
+    const region = ent?.region;
+    if (!ent || !region) return;
+    if (!region.planar) {
+      this.onOrient(this.orientInfo(ORIENT_MSG.notPlanar));
+      return;
+    }
+    const { normal, point } = this.faceInFileFrame(ent.mesh, region);
+    const { plane, flip } = this.orientOpts;
+    const res = orientFace(this.orientUsed, plane, flip, { normal, point });
+    if (!res.ok) {
+      this.onOrient(this.orientInfo(res.message));
+      return;
+    }
+    this.record();
+    const m = new THREE.Matrix4().compose(this.orient.position, this.orient.quaternion, new THREE.Vector3(1, 1, 1)).premultiply(res.matrix);
+    m.decompose(this.orient.position, this.orient.quaternion, new THREE.Vector3());
+    this.orientUsed.push(plane);
+    this.afterOrient(true);
+    this.onOrient(this.orientInfo(null, plane));
+  }
+
+  /** the face just picked as it stands now, in the file frame (the frame the names XY, XZ, YZ and the axis gizmo belong to) */
+  private faceInFileFrame(mesh: THREE.Mesh, region: NonNullable<Entity['region']>) {
+    this.container.updateMatrixWorld(true);
+    mesh.updateWorldMatrix(true, false);
+    const fromWorld = new THREE.Matrix4().copy(this.container.matrixWorld).invert();
+    const toFile = new THREE.Matrix4().multiplyMatrices(fromWorld, mesh.matrixWorld);
+    const normal = region.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(toFile)).normalize();
+    // the side you see is the outside: a normal turned away from the eye means the face was wound the other way
+    if (normal.dot(this.ray.ray.direction.clone().transformDirection(fromWorld)) > 0) normal.negate();
+    return { normal, point: region.point.clone().applyMatrix4(toFile) };
+  }
+
+  // ---------- Sezione DXF: pick a flat face, show the cutting plane ----------
+  private facePicker: FacePickCb | null = null;
+  private cutPlane: THREE.Group | null = null;
+  private get faceMode() {
+    return this.orienting || !!this.facePicker;
+  }
+
+  /** while set, the next click on a flat face calls back with its point and outward normal (file frame, mm), or with a message; null stops */
+  setFacePicker(cb: FacePickCb | null) {
+    this.facePicker = cb;
+    this.setHover(null);
+    this.renderer.domElement.style.cursor = cb || this.orienting || this.measuring ? 'crosshair' : this.moving ? 'pointer' : '';
+  }
+
+  private handleFacePick(e: MouseEvent) {
+    const ent = this.pickEntity(e, 'face');
+    const region = ent?.region;
+    if (!ent || !region) return;
+    if (!region.planar) return this.facePicker?.(ORIENT_MSG.notPlanar);
+    const { normal, point } = this.faceInFileFrame(ent.mesh, region);
+    this.facePicker?.({ point: point.toArray() as [number, number, number], normal: normal.toArray() as [number, number, number] });
+  }
+
+  /** a translucent sheet where the cut will fall (file frame, mm): rect = [umin, umax, vmin, vmax] along u and v; null removes it */
+  setCutPlane(p: { origin: [number, number, number]; u: [number, number, number]; v: [number, number, number]; rect: [number, number, number, number] } | null) {
+    if (this.cutPlane) {
+      this.overlay.remove(this.cutPlane);
+      disposeTree(this.cutPlane);
+      this.cutPlane = null;
+    }
+    if (p) {
+      const [u0, u1, v0, v1] = p.rect;
+      const U = new THREE.Vector3(...p.u), V = new THREE.Vector3(...p.v);
+      const o = new THREE.Vector3(...p.origin);
+      const corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([a, b]) => o.clone().addScaledVector(U, a).addScaledVector(V, b));
+      const geo = new THREE.BufferGeometry().setFromPoints([corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]);
+      const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x37d7ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+      const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners), new THREE.LineBasicMaterial({ color: 0x37d7ff, depthTest: false, transparent: true }));
+      fill.renderOrder = 980;
+      edge.renderOrder = 981;
+      const g = new THREE.Group();
+      g.add(fill, edge);
+      this.container.updateMatrixWorld(true);
+      g.matrixAutoUpdate = false;
+      g.matrix.copy(this.container.matrixWorld);
+      g.matrixWorldNeedsUpdate = true;
+      this.overlay.add(g);
+      this.cutPlane = g;
+    }
+    this.dirty = true;
+  }
+
+  /** "Orientamento originale": the placement the file had when it was opened */
+  resetOrient() {
+    if (!this.isOriented() && !this.orientUsed.length) return;
+    this.record();
+    this.orient.position.set(0, 0, 0);
+    this.orient.quaternion.identity();
+    this.orientUsed = [];
+    this.afterOrient(true);
+    this.onOrient(this.orientInfo());
+  }
+
+  /** "Ricomincia": forget the faces chosen so far, the model stays as it stands */
+  restartOrient() {
+    this.orientUsed = [];
+    this.onOrient(this.orientInfo());
+  }
+
+  /** the model moved as a whole: redraw what depends on where it is */
+  private afterOrient(dropMeasures: boolean) {
+    this.orientRev++;
+    this.orient.updateMatrixWorld(true);
+    this.setHover(null);
+    if (dropMeasures) {
+      // the X / Y / Z legs and the continuous dimensions would be wrong now: start from a clean sheet
+      this.picks = [];
+      this.done = [];
+      if (this.activeMeasure !== null) {
+        this.activeMeasure = null;
+        this.onActiveMeasure(null);
+      }
+      this.clearOrdinate();
+    }
+    this.buildGrid();
+    if (this.clipState.enabled) {
+      const c = this.clipState;
+      this.setSection(c.enabled, c.axis, c.pos, c.flip);
+    }
+    if (this.ruler) this.setRuler(true);
+    if (this.lighting >= 3) this.placeShadow();
+    if (this.showAxes) this.refreshAxes();
+    this.rebuildMeasures();
+    this.fit(true);
+    this.dirty = true;
+  }
+
   // ---------- materials and weight ----------
   /** give a part (and everything inside it that has no own material) a material; null removes it */
   setMaterial(o: THREE.Object3D, m: AssignedMaterial | null, clearChildren = false) {
@@ -2147,7 +2346,7 @@ export class Viewer {
     const full = this.exportState();
     const measures = full.measures.filter((ms) => ms.picks.every((pk) => !!this.nodeAt(pk.mesh) && map.has(this.nodeAt(pk.mesh)!)));
     for (const ms of measures) for (const pk of ms.picks) pk.mesh = pathIn(this.nodeAt(pk.mesh)!)!;
-    return { root, state: { nodes: [], measures } };
+    return { root, state: { nodes: [], measures, orient: full.orient } };
   }
 
   // ---------- focus: hide or see through the other parts ----------
@@ -2311,7 +2510,9 @@ export class Viewer {
       .map((m) => ({ picks: m.picks.map(ent), hl: m.hl !== false, origMain: m.origMain ?? null, id: m.id }))
       .filter((m) => m.picks.every((p) => p))
       .map((m) => ({ picks: m.picks as ProjectEntity[], hl: m.hl, origMain: m.origMain, offset: this.labelOffsets.get(`m${m.id}`) }));
-    return { nodes, measures };
+    const oriented = this.isOriented() || this.orientUsed.length > 0;
+    const orient = oriented ? { pos: this.orient.position.toArray(), quat: this.orient.quaternion.toArray() as [number, number, number, number], used: this.orientUsed.slice() } : undefined;
+    return { nodes, measures, orient };
   }
 
   importState(st: ProjectViewState) {
@@ -2370,6 +2571,13 @@ export class Viewer {
     this.refreshAppearance();
     this.rebuildMeasures();
     if (this.showAxes) this.refreshAxes();
+    if (st.orient) {
+      this.orient.position.fromArray(st.orient.pos);
+      this.orient.quaternion.fromArray(st.orient.quat);
+      this.orientUsed = (st.orient.used ?? []).filter((p) => PLANES.includes(p));
+      this.afterOrient(false);
+      this.onOrient(this.orientInfo());
+    }
     this.onMoved();
     this.dirty = true;
   }
@@ -2425,7 +2633,7 @@ export class Viewer {
 
   // ---------- export ----------
   /** every body (or those of one part) as triangles in model millimetres, with parts where they are now */
-  exportBodies(target: THREE.Object3D | null, onlyVisible: boolean): { name: string; positions: Float32Array }[] {
+  exportBodies(target: THREE.Object3D | null, onlyVisible: boolean, skipGhost = false): { name: string; positions: Float32Array }[] {
     const root = target ?? this.model;
     if (!root) return [];
     const inv = new THREE.Matrix4().copy(this.container.matrixWorld).invert();
@@ -2436,6 +2644,7 @@ export class Viewer {
       const m = o as THREE.Mesh;
       if (!m.isMesh || o.userData.isEdges) return;
       if (onlyVisible && !isShown(o)) return;
+      if (skipGhost && o.userData.ghost) return;
       const g = m.geometry;
       const pos = g.getAttribute('position');
       if (!pos) return;
@@ -2482,7 +2691,7 @@ export class Viewer {
         colors.set(o, o.userData.customColor);
       }
     });
-    return { done: this.done.slice(), vis, xf, mats, colors };
+    return { done: this.done.slice(), vis, xf, mats, colors, orient: { p: this.orient.position.clone(), q: this.orient.quaternion.clone(), used: this.orientUsed.slice() } };
   }
 
   /** remember the state before a change so it can be undone */
@@ -2511,10 +2720,18 @@ export class Viewer {
       o.position.copy(t.p);
       o.quaternion.copy(t.q);
     }
-    this.model?.updateMatrixWorld(true);
+    const o = st.orient;
+    const placed = !this.orient.position.equals(o.p) || !this.orient.quaternion.equals(o.q);
+    const faces = this.orientUsed.join() !== o.used.join();
+    this.orient.position.copy(o.p);
+    this.orient.quaternion.copy(o.q);
+    this.orientUsed = o.used.slice();
+    this.orient.updateMatrixWorld(true);
     if (this.moveTarget) this.attachMove(this.moveTarget);
     this.rebuildMeasures();
     if (this.showAxes) this.refreshAxes();
+    if (placed) this.afterOrient(false);
+    if (placed || faces) this.onOrient(this.orientInfo());
     this.onMoved();
     this.onHistory(this.undoStack.length > 0, this.redoStack.length > 0);
     this.dirty = true;

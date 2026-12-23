@@ -1,5 +1,5 @@
 // Publishes the version in the "release" folder on GitHub (Oneshotblu/3D-Visor-PRO):
-// creates the Release "vX.Y.Z" (or reuses it) and uploads the installer and the portable exe.
+// creates the Release "vX.Y.Z" (or reuses it) and uploads the installer, the portable exe and (if built) the Android apk.
 // The copies already installed then see the update at their next start.
 //
 // Needs a GitHub token with access to the repository ("Contents: read and write"):
@@ -24,6 +24,12 @@ function fail(msg) {
 }
 
 for (const f of files) if (!existsSync(f.path)) fail(`manca ${f.path}. Prima compila il programma (npm run desktop).`);
+
+// Android apk: fixed asset name, so /releases/latest/download/3D-Visor-PRO-Android.apk always gives the newest one
+const apk = { path: join(root, 'release', `3D Visor PRO ${version}.apk`), name: '3D-Visor-PRO-Android.apk' };
+const hasApk = existsSync(apk.path);
+if (hasApk) files.push(apk);
+else console.warn(`AVVISO: manca ${apk.path} (npm run android): pubblico senza l’app Android.`);
 
 let token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
 if (!token) {
@@ -68,6 +74,7 @@ if (!rel.ok) {
     '',
     `- **${files[0].name}**: installazione (per l’utente corrente o per tutti gli utenti).`,
     `- **${files[1].name}**: versione portatile, non serve installarla.`,
+    ...(hasApk ? [`- **${apk.name}**: app Android semplificata, solo visualizzatore.`] : []),
     '',
     'Le copie già installate vedono l’aggiornamento al prossimo avvio (pulsante «Aggiorna» in alto).',
   ].join('\n');

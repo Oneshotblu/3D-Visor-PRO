@@ -12,10 +12,10 @@ use tauri::ipc::Response;
 use tauri::Manager;
 
 const ALL_EXTS: &[&str] = &[
-    "step", "stp", "iges", "igs", "brep", "sldprt", "sldasm", "slddrw", "stl", "3mf", "obj", "ply", "glb", "gltf", "epub", "easm", "eprt", "edrw", "blend", "3dvp",
+    "step", "stp", "iges", "igs", "brep", "sldprt", "sldasm", "slddrw", "stl", "3mf", "obj", "ply", "glb", "gltf", "epub", "easm", "eprt", "edrw", "blend", "sc", "3dvp",
 ];
 /// formats handled by earlier versions (kept for the uninstall clean-up of their registry keys)
-const OLD_EXTS: &[&str] = &["sc", "f3d"];
+const OLD_EXTS: &[&str] = &["f3d"];
 
 struct Startup(Vec<String>, bool);
 
@@ -199,6 +199,95 @@ async fn convert_external(kind: String, path: String) -> ExtConversion {
         }
         Err(e) => ExtConversion { available: true, tool: tool_name, out: None, messages: vec![e.to_string()] },
     }
+}
+
+/// SolidCraft installed on this PC, to turn a .sc project into a 3MF.
+fn find_solidcraft() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        dirs.push(Path::new(&pf).join("SolidCraft"));
+    }
+    if let Ok(la) = std::env::var("LOCALAPPDATA") {
+        dirs.push(Path::new(&la).join("Programs").join("SolidCraft"));
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&paths));
+    }
+    dirs.into_iter().map(|d| d.join("solidcraft-cli.exe")).find(|p| p.is_file())
+}
+
+/// Convert a SolidCraft project (.sc) to a 3MF with SolidCraft's own converter and return its bytes.
+fn solidcraft_3mf(path: &str) -> Result<Vec<u8>, String> {
+    if !Path::new(path).is_file() {
+        return Err("Il file SolidCraft non esiste più.".into());
+    }
+    let exe = find_solidcraft().ok_or(
+        "SolidCraft non è installato su questo PC: installalo per aprire i file .sc in 3D.",
+    )?;
+    let n = EXT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let out = std::env::temp_dir().join(format!("visor3d-sc-{}-{}.3mf", std::process::id(), n));
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("run").arg("--in").arg(path).arg("--out").arg(&out).arg("--allow-errors").arg("--quiet");
+    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // no console window
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("SolidCraft non è stato avviato: {e}"))?;
+    let err = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    if let Some(mut stderr) = child.stderr.take() {
+        let err = err.clone();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+            *err.lock().unwrap() = s;
+        });
+    }
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                if start.elapsed().as_secs() >= 180 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_file(&out);
+                    return Err("SolidCraft non ha finito in 180 secondi: il file è troppo complesso o il programma si è bloccato.".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&out);
+                return Err(format!("Errore durante la conversione con SolidCraft: {e}"));
+            }
+        }
+    };
+    let bytes = std::fs::read(&out).ok();
+    let _ = std::fs::remove_file(&out);
+    let Some(bytes) = bytes.filter(|_| status.success()) else {
+        let text = err.lock().unwrap().clone();
+        let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.len() > 4 {
+            lines.drain(..lines.len() - 4);
+        }
+        let detail = if lines.is_empty() {
+            format!("codice di uscita {}", status.code().unwrap_or(-1))
+        } else {
+            lines.join(" · ")
+        };
+        return Err(format!("SolidCraft non è riuscito a convertire il file: {detail}"));
+    };
+    Ok(bytes)
+}
+
+#[tauri::command]
+async fn read_solidcraft(path: String) -> Result<Response, String> {
+    // the conversion can take a while: it must not hold the interface
+    tauri::async_runtime::spawn_blocking(move || solidcraft_3mf(&path).map(Response::new))
+        .await
+        .map_err(|e| format!("Errore durante la conversione con SolidCraft: {e}"))?
 }
 
 fn find_in_dir(dir: &Path, name_lower: &str, depth: u32, budget: &mut u32) -> Option<PathBuf> {
@@ -732,6 +821,7 @@ fn main() {
             find_related,
             read_edrawings,
             read_edrawings_bytes,
+            read_solidcraft,
             assoc_status,
             assoc_apply,
             open_default_apps,

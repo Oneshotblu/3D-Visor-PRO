@@ -1,7 +1,7 @@
-3D VISOR PRO 1.3.24 - file per Windows
+3D VISOR PRO 1.3.27 - file per Windows
 =====================================
 
-3D Visor PRO 1.3.24 Setup.exe
+3D Visor PRO 1.3.27 Setup.exe
   Programma di installazione. Al primo passo chiede se installare
   "solo per me" (nessun permesso di amministratore) oppure
   "per tutti gli utenti" del PC (serve l'amministratore).
@@ -9,7 +9,7 @@
   per disinstallarlo. Alla disinstallazione rimuove anche le
   associazioni dei file create dal visore.
 
-3D Visor PRO 1.3.24.exe
+3D Visor PRO 1.3.27.exe
   Versione portatile: un solo file, nessuna installazione.
   Si può copiare su una chiavetta e avviare con un doppio clic.
   (Usa il motore WebView2 già presente in Windows 10 e 11.)

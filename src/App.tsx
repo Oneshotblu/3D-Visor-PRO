@@ -16,7 +16,10 @@ import {
   type ProjectViewState,
   type LightLevel,
   type OrdinateInfo,
+  type OrientInfo,
+  type Plane,
 } from './viewer/Viewer';
+import { PLANES } from './viewer/orient';
 import { UsageMeters, GraphicsSettings, AuditDialog } from './ui/SystemUI';
 import { loadModel, FORMATS, isSupported, type LoadedModel, type SourceFile } from './loaders';
 import { extOf, baseName } from './loaders/common';
@@ -60,6 +63,7 @@ import {
 
 const DrawingDialog = lazy(() => import('./drawing/DrawingDialog').then((m) => ({ default: m.DrawingDialog })));
 const ExportDialog = lazy(() => import('./ui/ExportDialog').then((m) => ({ default: m.ExportDialog })));
+const SectionDxfDialog = lazy(() => import('./ui/SectionDxfDialog').then((m) => ({ default: m.SectionDxfDialog })));
 const AssocDialog = lazy(() => import('./ui/AssocDialog').then((m) => ({ default: m.AssocDialog })));
 const UpdateDialog = lazy(() => import('./ui/UpdateDialog').then((m) => ({ default: m.UpdateDialog })));
 
@@ -194,6 +198,7 @@ export default function App() {
   const [showAxes, setShowAxes] = useState(false);
   const [hist, setHist] = useState({ undo: false, redo: false });
   const [exporting, setExporting] = useState(false);
+  const [sectionDxf, setSectionDxf] = useState(false);
   const [showLooks, setShowLooks] = useState(() => localStorage.getItem('visore3d.materialLooks') === '1');
   useEffect(() => {
     localStorage.setItem('visore3d.materialLooks', showLooks ? '1' : '0');
@@ -216,6 +221,12 @@ export default function App() {
   const [moveTarget, setMoveTarget] = useState<THREE.Object3D | null>(null);
   const [moveOpts, setMoveOpts] = useState<{ mode: MoveMode; space: 'local' | 'world'; snap: 0 | 1 | 2 }>({ mode: 'translate', space: 'world', snap: 0 });
   const [movedCount, setMovedCount] = useState(0);
+  // Orienta: faces of the solid brought onto the planes XY, XZ, YZ
+  const [orienting, setOrienting] = useState(false);
+  const [orientOpts, setOrientOpts] = useState<{ plane: Plane; flip: boolean }>({ plane: 'XY', flip: false });
+  const [orientInfo, setOrientInfo] = useState<OrientInfo | null>(null);
+  const [orientKey, setOrientKey] = useState(0);
+  const orientRev = useRef(0);
   const [selected, setSelected] = useState<THREE.Object3D | null>(null);
   const [treeVersion, setTreeVersion] = useState(0);
   const [stats, setStats] = useState<ModelStats | null>(null);
@@ -280,6 +291,17 @@ export default function App() {
       setTreeVersion((x) => x + 1);
     };
     v.onOrdinate = (i) => setOrdInfo(i);
+    v.onOrient = (i) => {
+      setOrientInfo(i);
+      // after a face the next free plane is suggested
+      if (i.ok && i.next && i.used.length) setOrientOpts((o) => ({ ...o, plane: i.next! }));
+      // the model moved as a whole: its sizes (and the selection's) are read again
+      if (i.rev !== orientRev.current) {
+        orientRev.current = i.rev;
+        setStats(v.stats());
+        setOrientKey((k) => k + 1);
+      }
+    };
     v.setMode('edges');
     try {
       setGpuInfo(v.gpuInfo());
@@ -314,6 +336,7 @@ export default function App() {
   // ---------- loading ----------
   const showModel = useCallback((m: LoadedModel, f: FileInfo) => {
     const v = viewerRef.current!;
+    setSectionDxf(false);
     setSection((s) => ({ ...s, on: false, axis: 'x', pos: 0.5, flip: false }));
     v.setSection(false, 'x', 0.5, false);
     setExplode({ on: false, f: 0 });
@@ -321,6 +344,10 @@ export default function App() {
     v.setMeasuring(false);
     setMoving(false);
     v.setMoving(false);
+    setOrienting(false);
+    v.setOrienting(false);
+    setOrientInfo(null);
+    setOrientOpts((o) => ({ ...o, plane: 'XY' }));
     setMoveConsent(false);
     setMovedCount(0);
     v.setModel(m.root, m.upAxis);
@@ -672,6 +699,8 @@ export default function App() {
 
   const closeModel = () => {
     viewerRef.current?.clear();
+    setOrienting(false);
+    setOrientInfo(null);
     setModel(null);
     setFile(null);
     setStats(null);
@@ -823,6 +852,12 @@ export default function App() {
   useEffect(() => viewerRef.current?.setMeasureMode(measureMode), [measureMode]);
   useEffect(() => viewerRef.current?.setShowAxes(showAxes), [showAxes]);
   useEffect(() => viewerRef.current?.setMoving(moving), [moving]);
+  useEffect(() => viewerRef.current?.setOrienting(orienting), [orienting]);
+  useEffect(() => viewerRef.current?.setOrientOptions(orientOpts.plane, orientOpts.flip), [orientOpts]);
+  // Orienta, Misura and Sposta all use the mouse on the model: one at a time
+  useEffect(() => {
+    if (measuring || moving) setOrienting(false);
+  }, [measuring, moving]);
   useEffect(() => {
     const v = viewerRef.current;
     if (!v) return;
@@ -840,7 +875,7 @@ export default function App() {
     if (!v) return;
     v.select(selected);
     setSelStats(selected ? v.stats(selected) : null);
-  }, [selected]);
+  }, [selected, orientKey]);
 
   // ---------- keyboard ----------
   // the handler is refreshed on every render so it always sees the current state
@@ -953,6 +988,7 @@ export default function App() {
         v.setActiveMeasure(null);
         setSelected(null);
         if (measuring) setMeasuring(false);
+        if (orienting) setOrienting(false);
         if (moving) v.attachMove(null);
         if (viewMenu) setViewMenu(false);
         break;
@@ -989,6 +1025,9 @@ export default function App() {
         break;
       case 't':
         toggleMove();
+        break;
+      case 'l':
+        toggleOrient();
         break;
       case 'r':
         if (moving) setMoveOpts({ ...moveOpts, mode: moveOpts.mode === 'translate' ? 'rotate' : 'translate' });
@@ -1046,6 +1085,14 @@ export default function App() {
     } catch (err) {
       setError(`Impossibile salvare l’immagine: ${String((err as Error).message || err)}`);
     }
+  };
+
+  const toggleOrient = () => {
+    if (!orienting) {
+      setMeasuring(false);
+      setMoving(false);
+    }
+    setOrienting(!orienting);
   };
 
   const startMoving = () => {
@@ -1178,6 +1225,10 @@ export default function App() {
           >
             <I.IconMove />
             <span>Sposta</span>
+          </button>
+          <button className={`tb${orienting ? ' on' : ''}`} onClick={toggleOrient} disabled={!hasModel} title="Orienta il solido: appoggia una, due o tre facce piane ai piani XY, XZ, YZ (L)">
+            <I.IconOrient />
+            <span>Orienta</span>
           </button>
           <button className={`tb${grid ? ' on' : ''}`} onClick={() => setGrid(!grid)} disabled={!hasModel} title="Griglia (G)">
             <I.IconGrid />
@@ -1320,7 +1371,7 @@ export default function App() {
             </button>
           )}
 
-          {hasModel && (section.on || explode.on || measuring || moving || (measure?.items.length ?? 0) > 0) && (
+          {hasModel && (section.on || explode.on || measuring || moving || orienting || (measure?.items.length ?? 0) > 0) && (
             <div className="float-panels">
               {section.on && (
                 <div className="float">
@@ -1351,6 +1402,9 @@ export default function App() {
                       Campitura a tratteggio sulle parti tagliate
                     </label>
                   )}
+                  <button className="btn small" onClick={() => setSectionDxf(true)} title="Salva la sezione del modello come disegno DXF con linee, archi e cerchi">
+                    Esporta sezione DXF…
+                  </button>
                 </div>
               )}
               {explode.on && (
@@ -1530,6 +1584,46 @@ export default function App() {
                     </button>
                     <button className="btn small" onClick={() => viewerRef.current?.clearMeasure()}>
                       Cancella
+                    </button>
+                  </div>
+                </div>
+              )}
+              {orienting && (
+                <div className="float move-panel">
+                  <div className="float-head">
+                    <div className="float-title">Orienta</div>
+                    <button className="icon-btn" title="Chiudi lo strumento (L)" onClick={() => setOrienting(false)}>
+                      <I.IconClose size={14} />
+                    </button>
+                  </div>
+                  <div className="row">
+                    <span className="muted small">Piano</span>
+                    {PLANES.map((p) => (
+                      <button key={p} className={`chip${orientOpts.plane === p ? ' on' : ''}`} onClick={() => setOrientOpts({ ...orientOpts, plane: p })} title={`Piano ${p}, con gli assi del disegno in basso a sinistra`}>
+                        {p}
+                        {orientInfo?.used.includes(p) ? ' ✓' : ''}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="check" title="Spenta: il solido sta dal lato positivo del piano (la faccia guarda verso −asse, come appoggiata sul pavimento). Accesa: dal lato opposto.">
+                    <input type="checkbox" checked={orientOpts.flip} onChange={(e) => setOrientOpts({ ...orientOpts, flip: e.target.checked })} />
+                    Capovolgi
+                  </label>
+                  <div className="small">
+                    Facce allineate: <b>{orientInfo?.used.length ?? 0}/3</b>
+                    {orientInfo?.used.length ? ` (${orientInfo.used.join(', ')})` : ''}
+                  </div>
+                  {orientInfo?.message ? (
+                    <div className="small warn-text">{orientInfo.message}</div>
+                  ) : (
+                    <div className="muted small">{(orientInfo?.used.length ?? 0) >= 3 ? 'Orientamento completo: premi Ricomincia per cambiare' : 'Clicca una faccia piana'}</div>
+                  )}
+                  <div className="row">
+                    <button className="btn small" disabled={!orientInfo?.used.length} onClick={() => viewerRef.current?.restartOrient()} title="Azzera l’elenco delle facce scelte e tiene l’orientamento attuale">
+                      Ricomincia
+                    </button>
+                    <button className="btn small" disabled={!orientInfo?.oriented} onClick={() => viewerRef.current?.resetOrient()} title="Torna alla posizione che il file aveva all’apertura">
+                      Orientamento originale
                     </button>
                   </div>
                 </div>
@@ -2018,7 +2112,13 @@ export default function App() {
           onDone={(m) => setToast(m)}
           onSaveProject={saveProject}
           hasDrawing={drawingMounted}
+          onSectionDxf={() => setSectionDxf(true)}
         />
+        </Suspense>
+      )}
+      {sectionDxf && model && viewerRef.current && (
+        <Suspense fallback={null}>
+          <SectionDxfDialog viewer={viewerRef.current} title={(file?.name ?? 'modello').replace(/\.[^.]+$/, '')} onClose={() => setSectionDxf(false)} onDone={(m) => setToast(m)} />
         </Suspense>
       )}
       {confirmReplace && (

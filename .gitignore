@@ -7,6 +7,7 @@ src-tauri/thumbs/target/
 
 # programmi compilati (si pubblicano nelle Releases, non nel codice)
 release/*.exe
+release/*.apk
 
 # stato locale della numerazione delle versioni e file di lavoro
 scripts/.last-build.json

@@ -10,6 +10,7 @@ import { loadCad } from './step';
 import { loadSolidWorks } from './solidworks';
 import { loadEdrawings } from './edrawings';
 import { loadBlend } from './blend';
+import { loadSolidcraft } from './solidcraft';
 import type { LoadedModel, SourceFile, Progress } from './types';
 
 export type { LoadedModel, SourceFile } from './types';
@@ -17,7 +18,7 @@ export type { LoadedModel, SourceFile } from './types';
 export interface FormatInfo {
   ext: string;
   label: string;
-  group: 'CAD' | 'SolidWorks' | 'Mesh' | 'Documento';
+  group: 'CAD' | 'SolidWorks' | 'Mesh' | 'Documento' | 'SolidCraft';
 }
 
 export const FORMATS: FormatInfo[] = [
@@ -26,6 +27,7 @@ export const FORMATS: FormatInfo[] = [
   { ext: 'iges', label: 'IGES', group: 'CAD' },
   { ext: 'igs', label: 'IGES', group: 'CAD' },
   { ext: 'brep', label: 'OpenCascade BREP', group: 'CAD' },
+  { ext: 'sc', label: 'SolidCraft', group: 'SolidCraft' },
   { ext: 'sldprt', label: 'Parte SolidWorks', group: 'SolidWorks' },
   { ext: 'sldasm', label: 'Assieme SolidWorks', group: 'SolidWorks' },
   { ext: 'slddrw', label: 'Tavola SolidWorks (anteprima)', group: 'SolidWorks' },
@@ -317,6 +319,9 @@ export async function loadModel(src: SourceFile, progress: Progress = () => {}):
       return loadSolidWorks(src);
     case 'blend':
       return loadBlend(src, progress, (s) => loadGltf(s, true));
+    case 'sc':
+      progress('Apro il file SolidCraft…');
+      return loadSolidcraft(src, progress, load3mf);
     case 'easm':
     case 'eprt':
     case 'edrw':

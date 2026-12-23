@@ -49,6 +49,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['E'], action: 'Vista esplosa' },
       { keys: ['T'], action: 'Sposta parti (chiede il consenso la prima volta)' },
       { keys: ['R'], action: 'Mentre sposti: passa da Sposta a Ruota e viceversa' },
+      { keys: ['L'], action: 'Orienta il solido: appoggia una o più facce piane ai piani XY, XZ, YZ' },
       { keys: ['Canc'], action: 'Elimina la quota selezionata (altrimenti l’ultima)' },
     ],
   },

@@ -1,5 +1,6 @@
 // Writers for the 2D drawing: vector PDF (sheet size, chosen scale) and DXF R12 (true size 1:1).
 import type { Prim, Sheet, Layer } from './sheet';
+import { chainSegments, fitContour } from './contours.ts';
 
 // ---------------- PDF ----------------
 const WIN_ANSI: Record<string, number> = {
@@ -97,11 +98,16 @@ function dxfText(s: string) {
     .replace(/[^\x20-\xff]/g, '?');
 }
 
+// model lines of these layers are chained and refitted: arcs and circles come out as ARC / CIRCLE, not as many short LINEs
+const FIT_LAYERS = new Set<Layer>(['CONTORNI', 'TAGLIO', 'NASCOSTE', 'TANGENTI']);
+const FIT_TOL = 0.01; // mm at 1:1
+
 /** DXF at 1:1: model geometry true size, frame and texts enlarged by 1/scale around it */
 export function writeDxf(sheet: Sheet): Uint8Array {
   const f = 1 / sheet.scale;
   const X = (x: number) => (x * f).toFixed(4);
   const Y = (y: number) => ((sheet.h - y) * f).toFixed(4);
+  const fitSegs = new Map<Layer, [[number, number], [number, number]][]>();
   const L: string[] = [];
   const g = (code: number, v: string | number) => L.push(String(code), String(v));
   g(0, 'SECTION');
@@ -170,7 +176,11 @@ export function writeDxf(sheet: Sheet): Uint8Array {
   g(0, 'SECTION');
   g(2, 'ENTITIES');
   for (const p of sheet.prims as Prim[]) {
-    if (p.t === 'line') {
+    if (p.t === 'line' && FIT_LAYERS.has(p.layer) && p.dim === undefined) {
+      const list = fitSegs.get(p.layer) ?? [];
+      list.push([[p.a[0] * f, (sheet.h - p.a[1]) * f], [p.b[0] * f, (sheet.h - p.b[1]) * f]]);
+      fitSegs.set(p.layer, list);
+    } else if (p.t === 'line') {
       g(0, 'LINE');
       g(8, p.layer);
       g(10, X(p.a[0]));
@@ -203,6 +213,23 @@ export function writeDxf(sheet: Sheet): Uint8Array {
         g(11, X(p.p[0]));
         g(21, Y(p.p[1]));
         g(31, 0);
+      }
+    }
+  }
+  const m = (v: number) => v.toFixed(4);
+  for (const [layer, segs] of fitSegs) {
+    for (const c of chainSegments(segs)) {
+      for (const e of fitContour(c, FIT_TOL)) {
+        if (e.type === 'line') {
+          g(0, 'LINE'); g(8, layer);
+          g(10, m(e.a[0])); g(20, m(e.a[1])); g(30, 0);
+          g(11, m(e.b[0])); g(21, m(e.b[1])); g(31, 0);
+        } else {
+          g(0, e.type === 'arc' ? 'ARC' : 'CIRCLE'); g(8, layer);
+          g(10, m(e.c[0])); g(20, m(e.c[1])); g(30, 0);
+          g(40, m(e.r));
+          if (e.type === 'arc') { g(50, m(e.start)); g(51, m(e.end)); }
+        }
       }
     }
   }
