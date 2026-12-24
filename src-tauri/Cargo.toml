@@ -1,6 +1,6 @@
 [package]
 name = "visore3d"
-version = "1.3.27"
+version = "1.3.28"
 description = "3D Visor PRO - visualizzatore di parti e assiemi 3D"
 edition = "2021"
 

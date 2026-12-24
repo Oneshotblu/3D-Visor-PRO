@@ -100,7 +100,7 @@ function dxfText(s: string) {
 
 // model lines of these layers are chained and refitted: arcs and circles come out as ARC / CIRCLE, not as many short LINEs
 const FIT_LAYERS = new Set<Layer>(['CONTORNI', 'TAGLIO', 'NASCOSTE', 'TANGENTI']);
-const FIT_TOL = 0.01; // mm at 1:1
+export const FIT_TOL = 0.01; // mm at 1:1
 
 /** DXF at 1:1: model geometry true size, frame and texts enlarged by 1/scale around it */
 export function writeDxf(sheet: Sheet): Uint8Array {

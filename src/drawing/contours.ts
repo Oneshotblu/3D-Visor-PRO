@@ -180,11 +180,32 @@ export type Ent =
   | { type: 'arc'; c: P2; r: number; start: number; end: number } // degrees, counter-clockwise from start to end
   | { type: 'circle'; c: P2; r: number };
 
+/** distance from q to the entity as it is drawn (an arc only over its own angles, counter-clockwise from start to end) */
+export function entDistance(e: Ent, q: P2): number {
+  if (e.type === 'line') {
+    const dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1], l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.min(1, Math.max(0, ((q[0] - e.a[0]) * dx + (q[1] - e.a[1]) * dy) / l2)) : 0;
+    return Math.hypot(q[0] - e.a[0] - t * dx, q[1] - e.a[1] - t * dy);
+  }
+  const d = Math.hypot(q[0] - e.c[0], q[1] - e.c[1]);
+  if (e.type === 'circle') return Math.abs(d - e.r);
+  const rad = (a: number) => (a * Math.PI) / 180;
+  const mod = (a: number) => ((a % 360) + 360) % 360;
+  const off = mod((Math.atan2(q[1] - e.c[1], q[0] - e.c[0]) * 180) / Math.PI - e.start);
+  if (off <= mod(e.end - e.start)) return Math.abs(d - e.r);
+  const end = (a: number) => Math.hypot(q[0] - e.c[0] - e.r * Math.cos(rad(a)), q[1] - e.c[1] - e.r * Math.sin(rad(a)));
+  return Math.min(end(e.start), end(e.end));
+}
+
 // ---- fitting ----
 const MAX_ARC_STEP = (45.5 * Math.PI) / 180; // a corner of a polygon is not an arc: >= 8 points per full turn
 const MAX_CIRCLE_GAP = Math.PI / 3;
+const SAG_K = 10; // the chords of a polygon may lie at most SAG_K * tol inside the arc that replaces them (else it is a polygon, not an arc)
 const MAX_RUN = 2000; // points in one line or arc: bounds the cost on huge contours (a longer run just becomes two entities)
 const wrap = (a: number) => (a > Math.PI ? a - 2 * Math.PI : a <= -Math.PI ? a + 2 * Math.PI : a);
+
+/** how far the chord of a step of angle d lies inside a circle of radius r */
+const sagitta = (r: number, d: number) => r * (1 - Math.cos(d / 2));
 
 /** least squares circle (Kasa) on p[i..j] */
 function fitCircle(p: P2[], i: number, j: number): { c: P2; r: number } | null {
@@ -219,7 +240,7 @@ function arcOk(p: P2[], i: number, j: number, tol: number) {
   for (let k = i + 1; k <= j; k++) {
     const a = Math.atan2(p[k][1] - f.c[1], p[k][0] - f.c[0]);
     const d = wrap(a - prev);
-    if (Math.abs(d) > MAX_ARC_STEP || Math.abs(d) < 1e-9 || (sum !== 0 && d * sum < 0)) return null;
+    if (Math.abs(d) > MAX_ARC_STEP || Math.abs(d) < 1e-9 || (sum !== 0 && d * sum < 0) || sagitta(f.r, d) > SAG_K * tol) return null;
     sum += d;
     prev = a;
   }
@@ -227,13 +248,19 @@ function arcOk(p: P2[], i: number, j: number, tol: number) {
   return { ...f, ccw: sum > 0, a0, a1: prev };
 }
 
+/** p[i..j] on the chord p[i]-p[j] within tol and walked only forward: a path that doubles back (a circle seen edge-on) is not one line */
 function lineOk(p: P2[], i: number, j: number, tol: number) {
   const [ax, ay] = p[i];
   const dx = p[j][0] - ax, dy = p[j][1] - ay;
   const len = Math.hypot(dx, dy);
+  if (len < 1e-12) return j - i < 2; // a closed loop is not a line
+  let prev = 0;
   for (let k = i + 1; k < j; k++) {
-    const d = len < 1e-12 ? Math.hypot(p[k][0] - ax, p[k][1] - ay) : Math.abs(dx * (p[k][1] - ay) - dy * (p[k][0] - ax)) / len;
-    if (d > tol) return false;
+    const qx = p[k][0] - ax, qy = p[k][1] - ay;
+    const s = (qx * dx + qy * dy) / len; // position along the chord
+    const t = Math.min(len, Math.max(0, s));
+    if (Math.hypot(qx - (t * dx) / len, qy - (t * dy) / len) > tol || s < prev - tol) return false;
+    prev = Math.max(prev, s);
   }
   return true;
 }
@@ -241,7 +268,7 @@ function lineOk(p: P2[], i: number, j: number, tol: number) {
 const deg = (a: number) => ((((a * 180) / Math.PI) % 360) + 360) % 360;
 
 /** greedy split of an open polyline into maximal lines and arcs; `ends[k]` = index where entity k ends */
-function segment(p: P2[], tol: number) {
+function split(p: P2[], tol: number) {
   const ents: Ent[] = [];
   const ends: number[] = [];
   const last = p.length - 1;
@@ -273,8 +300,45 @@ function segment(p: P2[], tol: number) {
 }
 
 /**
- * Lines, arcs and circles that follow the contour within tol. A closed contour of >= 8 points on one circle is a
- * circle. shortcut: greedy split (longest line or arc from each point), so a tangent line may swallow the first
+ * split() with a check: entity k must hold every point and every chord of its stretch of the path p[ends[k-1]..ends[k]]
+ * (points within tol, chord midpoints within tol + the sagitta of the chord). One that does not is replaced by the
+ * original segments of that stretch: no geometry may disappear.
+ */
+function segment(p: P2[], tol: number) {
+  const r = split(p, tol);
+  const slack = 1e-9 * (1 + tol);
+  let from = 0;
+  const ents: Ent[] = [];
+  const ends: number[] = [];
+  r.ents.forEach((e, k) => {
+    const to = r.ends[k];
+    let ok = true;
+    for (let i = from; i <= to && ok; i++) {
+      ok = entDistance(e, p[i]) <= tol + slack;
+      if (ok && i < to && e.type !== 'line') {
+        // the chord of an arc lies inside it: its middle may be off by the sagitta, not by more
+        const l = Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]);
+        const sag = e.type === 'arc' ? e.r - Math.sqrt(Math.max(0, e.r * e.r - (l * l) / 4)) : 0;
+        ok = entDistance(e, [(p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2]) <= tol + sag + slack;
+      }
+    }
+    if (ok) {
+      ents.push(e);
+      ends.push(to);
+    } else {
+      for (let i = from; i < to; i++) {
+        ents.push({ type: 'line', a: p[i], b: p[i + 1] });
+        ends.push(i + 1);
+      }
+    }
+    from = to;
+  });
+  return { ents, ends };
+}
+
+/**
+ * Lines, arcs and circles that follow the contour within tol. A closed contour of >= 8 points on one circle (chords
+ * within SAG_K * tol of it) is a circle; a stretch the fit does not reproduce comes out as its original segments. shortcut: greedy split (longest line or arc from each point), so a tangent line may swallow the first
  * point of an arc when it stays within tol; use a smaller tol for exact arc ends.
  */
 export function fitContour(c: Contour, tol: number): Ent[] {
@@ -290,7 +354,7 @@ export function fitContour(c: Contour, tol: number): Ent[] {
       for (let k = 0; k < n && ok; k++) {
         const a = pts[k], b = pts[(k + 1) % n];
         const d = wrap(Math.atan2(b[1] - f.c[1], b[0] - f.c[0]) - Math.atan2(a[1] - f.c[1], a[0] - f.c[0]));
-        ok = Math.abs(d) <= MAX_CIRCLE_GAP && Math.abs(d) > 1e-9 && (sum === 0 || d * sum > 0);
+        ok = Math.abs(d) <= MAX_CIRCLE_GAP && Math.abs(d) > 1e-9 && (sum === 0 || d * sum > 0) && sagitta(f.r, d) <= SAG_K * tol;
         sum += d;
       }
       if (ok && Math.abs(Math.abs(sum) - 2 * Math.PI) < 1e-6) return [{ type: 'circle', c: f.c, r: f.r }];
